@@ -7,6 +7,7 @@ from app.models.schemas import (
     MAX_GRAPH_NODES,
     Node,
 )
+from app.services.import_resolver import ImportResolver
 
 
 LAYER_KEYWORDS = {
@@ -29,14 +30,15 @@ def classify_layer(path: str) -> str:
 
 
 def build_graphs(file_infos: list[dict]) -> tuple[Graph, Graph, Graph]:
+    resolver = ImportResolver(file_infos)
     return (
-        _build_architecture_map(file_infos),
-        _build_dependency_graph(file_infos),
+        _build_architecture_map(file_infos, resolver),
+        _build_dependency_graph(file_infos, resolver),
         _build_knowledge_graph(file_infos),
     )
 
 
-def _build_architecture_map(file_infos: list[dict]) -> Graph:
+def _build_architecture_map(file_infos: list[dict], resolver: ImportResolver) -> Graph:
     nodes_map: dict[str, Node] = {}
     edges_set: set[tuple[str, str]] = set()
 
@@ -69,19 +71,18 @@ def _build_architecture_map(file_infos: list[dict]) -> Graph:
                 nodes_map["."].metadata["file_count"] += 1
 
     file_to_dir = {}
-    module_to_dir = {}
     for info in file_infos:
         path = PurePosixPath(info["file"])
         directory = str(path.parent) if len(path.parts) > 1 else "."
         file_to_dir[info["file"]] = directory
-        module_to_dir[info["module"]] = directory
 
     for info in file_infos:
         source_dir = file_to_dir.get(info["file"], ".")
         if source_dir not in nodes_map:
             continue
         for imported in info["imports"]:
-            target_dir = _resolve_import_to_dir(imported["module"], module_to_dir)
+            target_file = resolver.resolve_file(info["file"], imported)
+            target_dir = file_to_dir.get(target_file)
             if (
                 target_dir
                 and target_dir != source_dir
@@ -95,21 +96,19 @@ def _build_architecture_map(file_infos: list[dict]) -> Graph:
 
     edges = [
         Edge(source=source, target=target, type="depends_on")
-        for source, target in edges_set
+        for source, target in sorted(edges_set)
     ]
     return Graph(nodes=list(nodes_map.values()), edges=edges)
 
 
-def _build_dependency_graph(file_infos: list[dict]) -> Graph:
+def _build_dependency_graph(file_infos: list[dict], resolver: ImportResolver) -> Graph:
     nodes_map: dict[str, Node] = {}
     edges_map: dict[tuple[str, str], int] = {}
     external_packages: set[str] = set()
-    module_to_file = {}
 
     for info in file_infos:
         if len(nodes_map) >= MAX_GRAPH_NODES:
             break
-        module_to_file[info["module"]] = info["file"]
         nodes_map[info["file"]] = Node(
             id=info["file"],
             label=PurePosixPath(info["file"]).name[:512],
@@ -126,13 +125,14 @@ def _build_dependency_graph(file_infos: list[dict]) -> Graph:
         if source_file not in nodes_map:
             continue
         for imported in info["imports"]:
-            module = imported["module"]
-            target_file = _resolve_import_to_file(module, module_to_file)
+            target_file = resolver.resolve_file(source_file, imported)
+            if target_file == source_file:
+                continue
             if target_file:
                 edge_key = (source_file, target_file)
             else:
-                package = module.split(".")[0].split("/")[0][:256]
-                if not package or package.startswith("."):
+                package = resolver.external_package(source_file, imported)
+                if not package:
                     continue
                 if len(external_packages) >= MAX_GRAPH_NODES:
                     continue
@@ -167,7 +167,8 @@ def _build_dependency_graph(file_infos: list[dict]) -> Graph:
 def _build_knowledge_graph(file_infos: list[dict]) -> Graph:
     nodes_map: dict[str, Node] = {}
     edge_keys: set[tuple[str, str, str]] = set()
-    all_symbols: dict[str, str] = {}
+    symbols: dict[str, set[str]] = {}
+    symbol_files: dict[str, str] = {}
 
     def add_node(node: Node) -> bool:
         if node.id in nodes_map:
@@ -176,6 +177,19 @@ def _build_knowledge_graph(file_infos: list[dict]) -> Graph:
             return False
         nodes_map[node.id] = node
         return True
+
+    def add_symbol(name: str, fqn: str, file_id: str) -> None:
+        symbols.setdefault(name[:512], set()).add(fqn)
+        symbol_files[fqn] = file_id
+        add_edge(file_id, fqn, "defines")
+
+    def resolve_symbol(source: str, name: str) -> str | None:
+        """Prefer a symbol in the same file, then one with a unique name."""
+        matches = symbols.get(name, set())
+        local = [fqn for fqn in matches if symbol_files[fqn] == symbol_files.get(source)]
+        if len(local) == 1:
+            return local[0]
+        return next(iter(matches)) if len(matches) == 1 else None
 
     def add_edge(source: str, target: str, edge_type: str) -> None:
         if len(edge_keys) >= MAX_GRAPH_EDGES:
@@ -207,10 +221,11 @@ def _build_knowledge_graph(file_infos: list[dict]) -> Graph:
                 },
             )):
                 break
-            all_symbols[cls["name"][:512]] = fqn
-            add_edge(file_id, fqn, "defines")
+            add_symbol(cls["name"], fqn, file_id)
             for base in cls.get("bases", [])[:32]:
-                add_edge(fqn, f"ref:{base[:512]}", "inherits")
+                # "models.Base[T]" refers to the class named "Base".
+                base_name = base.split("[")[0].split(".")[-1]
+                add_edge(fqn, f"ref:{base_name[:512]}", "inherits")
             for method in cls.get("methods", [])[:32]:
                 for call in method.get("calls", [])[:32]:
                     add_edge(fqn, f"ref:{call[:512]}", "calls")
@@ -234,8 +249,7 @@ def _build_knowledge_graph(file_infos: list[dict]) -> Graph:
                 },
             )):
                 break
-            all_symbols[function["name"][:512]] = fqn
-            add_edge(file_id, fqn, "defines")
+            add_symbol(function["name"], fqn, file_id)
             for call in function.get("calls", [])[:32]:
                 add_edge(fqn, f"ref:{call[:512]}", "calls")
             if len(nodes_map) >= MAX_GRAPH_NODES or len(edge_keys) >= MAX_GRAPH_EDGES:
@@ -252,8 +266,7 @@ def _build_knowledge_graph(file_infos: list[dict]) -> Graph:
                 metadata={},
             )):
                 break
-            all_symbols[variable["name"][:512]] = fqn
-            add_edge(file_id, fqn, "defines")
+            add_symbol(variable["name"], fqn, file_id)
             if len(nodes_map) >= MAX_GRAPH_NODES or len(edge_keys) >= MAX_GRAPH_EDGES:
                 break
         if len(nodes_map) >= MAX_GRAPH_NODES or len(edge_keys) >= MAX_GRAPH_EDGES:
@@ -262,33 +275,11 @@ def _build_knowledge_graph(file_infos: list[dict]) -> Graph:
     resolved_edges = []
     for source, target, edge_type in sorted(edge_keys):
         if target.startswith("ref:"):
-            resolved_target = all_symbols.get(target[4:])
-            if resolved_target is None:
+            resolved_target = resolve_symbol(source, target[4:])
+            if resolved_target is None or resolved_target == source:
                 continue
             target = resolved_target
         if source in nodes_map and target in nodes_map:
             resolved_edges.append(Edge(source=source, target=target, type=edge_type))
 
     return Graph(nodes=list(nodes_map.values()), edges=resolved_edges)
-
-
-def _resolve_import_to_file(module: str, module_to_file: dict) -> str | None:
-    if module in module_to_file:
-        return module_to_file[module]
-    parts = module.split(".")
-    for index in range(len(parts), 0, -1):
-        candidate = ".".join(parts[:index])
-        if candidate in module_to_file:
-            return module_to_file[candidate]
-    return None
-
-
-def _resolve_import_to_dir(module: str, module_to_dir: dict) -> str | None:
-    if module in module_to_dir:
-        return module_to_dir[module]
-    parts = module.split(".")
-    for index in range(len(parts), 0, -1):
-        candidate = ".".join(parts[:index])
-        if candidate in module_to_dir:
-            return module_to_dir[candidate]
-    return None
