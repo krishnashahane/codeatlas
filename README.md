@@ -15,7 +15,7 @@ It reads Python, JavaScript and TypeScript. It never runs the code you give it, 
 
 ## What you need
 
-- [Python](https://www.python.org/downloads/) 3.11 or newer
+- [Python](https://www.python.org/downloads/) 3.10 or newer
 - [Node.js](https://nodejs.org/) 22.12 or newer
 - [Git](https://git-scm.com/downloads)
 
