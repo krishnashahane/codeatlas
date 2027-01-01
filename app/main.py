@@ -31,6 +31,13 @@ class RequestBodyTooLarge(Exception):
     """Raised when an upload exceeds the configured byte limit."""
 
 
+def _body_too_large_response() -> JSONResponse:
+    return JSONResponse(
+        status_code=413,
+        content={"detail": "Request body exceeds the 55 MB limit."},
+    )
+
+
 class RequestBodyLimitMiddleware:
     """Enforce a request-body limit even when Content-Length is absent."""
 
@@ -66,14 +73,12 @@ class RequestBodyLimitMiddleware:
                 await response(scope, receive, send)
                 return
             if content_length > self.max_bytes:
-                response = JSONResponse(
-                    status_code=413,
-                    content={"detail": "Request body exceeds the 55 MB limit."},
-                )
-                await response(scope, receive, send)
+                await _body_too_large_response()(scope, receive, send)
                 return
 
         received = 0
+        response_started = False
+        rejected = False
 
         async def limited_receive():
             nonlocal received
@@ -84,7 +89,20 @@ class RequestBodyLimitMiddleware:
                     raise RequestBodyTooLarge()
             return message
 
-        await self.app(scope, limited_receive, send)
+        async def limited_send(message):
+            # FastAPI turns errors raised while reading the body into a generic
+            # 400 response, so replace that response with the real reason.
+            nonlocal response_started, rejected
+            if rejected:
+                return
+            if received > self.max_bytes and not response_started:
+                rejected = True
+                await _body_too_large_response()(scope, receive, send)
+                return
+            response_started = True
+            await send(message)
+
+        await self.app(scope, limited_receive, limited_send)
 
 
 app = FastAPI(
@@ -97,29 +115,17 @@ app.add_middleware(RequestBodyLimitMiddleware, max_bytes=MAX_REQUEST_BYTES)
 
 @app.exception_handler(RequestBodyTooLarge)
 async def request_body_too_large(_request: Request, _exc: RequestBodyTooLarge):
-    return JSONResponse(
-        status_code=413,
-        content={"detail": "Request body exceeds the 55 MB limit."},
-    )
+    return _body_too_large_response()
 
 
 allowed_origins = [
     origin.strip()
     for origin in os.getenv(
         "CODEATLAS_CORS_ORIGINS",
-        "http://localhost:5173,http://localhost:3000",
+        "http://127.0.0.1:5173,http://localhost:5173",
     ).split(",")
     if origin.strip()
 ]
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=allowed_origins,
-    allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type"],
-)
-
 
 @app.middleware("http")
 async def request_guards(request: Request, call_next):
@@ -159,6 +165,16 @@ async def security_headers(request: Request, call_next):
     )
     response.headers.setdefault("Cache-Control", "no-store")
     return response
+
+
+# Added last so it wraps every response, including rate-limit errors.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type"],
+)
 
 
 app.include_router(upload.router, prefix="/api")

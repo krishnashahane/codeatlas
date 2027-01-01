@@ -4,6 +4,7 @@ import {
   COLORS,
   createForceSimulation,
   addZoom,
+  autoFit,
   createTooltip,
   showTooltip,
   hideTooltip,
@@ -32,7 +33,7 @@ export default function DependencyGraph({ graph }) {
       .style("background", "#0a0e17");
 
     const g = svg.append("g");
-    addZoom(svg, g);
+    const zoom = addZoom(svg, g);
 
     const tooltip = createTooltip();
 
@@ -56,7 +57,9 @@ export default function DependencyGraph({ graph }) {
           .distance(100)
       )
       .force("charge", d3.forceManyBody().strength(-150))
-      .force("center", d3.forceCenter(width / 2, height / 2))
+      // A gentle pull keeps unconnected groups from drifting far apart.
+      .force("x", d3.forceX(width / 2).strength(0.08))
+      .force("y", d3.forceY(height / 2).strength(0.12))
       .force("collision", d3.forceCollide().radius(25));
 
     // Arrow marker
@@ -67,8 +70,9 @@ export default function DependencyGraph({ graph }) {
       .attr("viewBox", "0 -5 10 10")
       .attr("refX", 18)
       .attr("refY", 0)
-      .attr("markerWidth", 6)
-      .attr("markerHeight", 6)
+      .attr("markerUnits", "userSpaceOnUse")
+      .attr("markerWidth", 9)
+      .attr("markerHeight", 9)
       .attr("orient", "auto")
       .append("path")
       .attr("d", "M0,-5L10,0L0,5")
@@ -165,6 +169,8 @@ export default function DependencyGraph({ graph }) {
 
       node.attr("transform", (d) => `translate(${d.x},${d.y})`);
     });
+
+    autoFit(simulation, svg, zoom, { width, height });
 
     // Legend
     createLegend(

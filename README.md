@@ -1,187 +1,175 @@
 # CodeAtlas
 
-CodeAtlas analyzes the structure of a source repository and produces three deterministic graph views:
+[![Quality checks](https://github.com/krishnashahane/codeatlas/actions/workflows/quality.yml/badge.svg)](https://github.com/krishnashahane/codeatlas/actions/workflows/quality.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-- **Architecture map** — directory/module relationships and heuristic layers.
-- **Dependency graph** — file-to-file and external-package imports.
-- **Knowledge graph** — classes, functions, variables, inheritance, definitions, and resolvable call references.
+CodeAtlas draws maps of a codebase. Give it a ZIP file or a public GitHub link, and it shows you how the code fits together.
 
-The application has a React/Vite frontend and a FastAPI backend. It accepts ZIP archives and public GitHub repository URLs. It does **not** run an LLM, embeddings service, or semantic code-understanding model; it does not execute uploaded source code.
+You get three interactive views:
 
-## Requirements
+- **Architecture map:** the folders in the project and which ones depend on each other.
+- **Dependency graph:** which files import which files and outside packages.
+- **Knowledge graph:** the classes, functions and variables, and how they connect. You can search this one.
 
-- Python 3.10+
-- Node.js 22.12+
-- npm
-- Git, when analyzing a public GitHub URL
+It reads Python, JavaScript and TypeScript. It never runs the code you give it, and it does not use AI or send your code to another service.
 
-Runtime backend dependencies are pinned in `requirements.txt`. Frontend dependencies are declared in `package.json`.
+## What you need
 
-## Project structure
+- [Python](https://www.python.org/downloads/) 3.10 or newer
+- [Node.js](https://nodejs.org/) 22.12 or newer
+- [Git](https://git-scm.com/downloads)
 
-```text
-codeatlas/
-├── app/
-│   ├── models/         # Pydantic request/response models and graph limits
-│   ├── routers/        # FastAPI upload and analysis routes
-│   ├── services/       # Repository loading, parsers, and graph generation
-│   └── store.py        # Bounded, expiring in-memory analysis sessions
-├── src/
-│   ├── components/     # React dashboard and graph views
-│   ├── utils/          # D3 helpers and safe tooltip rendering
-│   ├── api.js          # Backend API client
-│   └── App.jsx
-├── tests/
-├── requirements.txt
-├── requirements-dev.txt
-├── package.json
-├── vite.config.js
-└── README.md
-```
+## Get started
 
-## Run locally
+CodeAtlas has two parts, a backend and a frontend. Each one runs in its own terminal.
 
-### Backend
+**1. Download the project**
 
 ```bash
-python -m venv .venv
+git clone https://github.com/krishnashahane/codeatlas.git
+cd codeatlas
+```
 
-# macOS/Linux
+**2. Start the backend**
+
+On macOS or Linux:
+
+```bash
+python3 -m venv .venv
 source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --port 8000
+```
 
-# Windows PowerShell
+On Windows (PowerShell):
+
+```powershell
+py -m venv .venv
 .venv\Scripts\Activate.ps1
-
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-uvicorn app.main:app --host 127.0.0.1 --port 8000
+pip install -r requirements.txt
+uvicorn app.main:app --port 8000
 ```
 
-Health check: `http://127.0.0.1:8000/api/health`.
+**3. Start the frontend**
 
-For development and tests, install the optional development tools:
-
-```bash
-python -m pip install -r requirements-dev.txt
-pytest -q
-ruff check app tests
-```
-
-### Frontend
+Open a second terminal in the same folder:
 
 ```bash
 npm install
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173`. Vite binds to loopback and proxies `/api` requests to FastAPI.
+**4. Open the app**
 
-Build and test the production frontend:
+Go to `http://127.0.0.1:5173`, then upload a ZIP file or paste a GitHub link such as `https://github.com/krishnashahane/codeatlas`.
 
-```bash
-npm test
-npm run build
-npm run preview
-```
+In a graph, scroll to zoom, drag the background to move around, and point at a dot to see its details.
 
-Run FastAPI separately behind a production reverse proxy. Configure the browser origin using `CODEATLAS_CORS_ORIGINS`.
+## If something goes wrong
 
-## How analysis works
+| Problem | What to do |
+| --- | --- |
+| "Could not reach the CodeAtlas backend" or "Make sure the CodeAtlas backend is running" | Check that the backend terminal is still running. |
+| "Address already in use" on port 8000 | Start the backend with `--port 8001`, then start the frontend with `CODEATLAS_API_TARGET=http://127.0.0.1:8001 npm run dev`. In PowerShell, run `$env:CODEATLAS_API_TARGET="http://127.0.0.1:8001"` first, then `npm run dev`. |
+| "GitHub repository could not be cloned" | Check the link, and make sure the repository is public. |
+| "Upload rate limit exceeded" | Wait a minute and try again. |
+| A yellow notice says a limit was reached | The project is very large, or has very large files, so part of it is missing from the graphs. |
 
-1. The backend accepts a ZIP archive or a public GitHub URL.
-2. ZIP contents are streamed to a temporary workspace and extracted in a worker thread.
-3. Archive paths, duplicate entries, symbolic links, special files, entry counts, expanded size, and individual file size are validated.
-4. GitHub URLs are restricted to HTTPS repository URLs on `github.com`; Git prompts and inherited Git configuration are disabled during shallow cloning.
-5. Python files are parsed with the Python AST. JavaScript/TypeScript extraction is heuristic and regex-based.
-6. Parsed information is converted into architecture, dependency, and knowledge graphs.
-7. Results are stored temporarily in a bounded process-local session store.
+## Settings
 
-CPU- and blocking-I/O-heavy work is dispatched to the worker thread pool so upload requests do not synchronously block the ASGI event loop.
+The defaults work without any setup. To change them, copy `.env.example` to `.env`, edit it, and add `--env-file .env` to the `uvicorn` command.
 
-## Resource limits
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| `CODEATLAS_CORS_ORIGINS` | Websites allowed to call the API from a browser, separated by commas | `http://127.0.0.1:5173,http://localhost:5173` |
+| `CODEATLAS_UPLOADS_PER_MINUTE` | Uploads allowed per IP address per minute | `10` |
+
+Two more settings belong to the frontend. Set them in the terminal before running the `npm` command:
+
+| Setting | Meaning |
+| --- | --- |
+| `CODEATLAS_API_TARGET` | Backend address used by `npm run dev` and `npm run preview` |
+| `VITE_API_URL` | Backend address built into the site by `npm run build`, if it is on a different domain |
+
+## Limits
+
+These keep one large upload from using up the whole computer.
 
 | Limit | Value |
 | --- | ---: |
-| HTTP upload request body | 55 MB |
-| ZIP archive | 50 MB |
-| ZIP entries | 5,000 |
-| Expanded ZIP size | 250 MB |
-| Individual extracted file | 2 MB |
-| Total analyzed source | 50 MB |
-| Individual analyzed source file | 2 MB |
-| Analyzed files | 5,000 |
-| Analyzed path depth | 30 |
-| Repository entries walked | 25,000 |
-| Python AST nodes per file | 100,000 |
-| Extracted symbols/references per file | 500 |
-| Nodes per graph | 5,000 |
-| Edges per graph | 10,000 |
-| GitHub clone timeout | 120 seconds |
-| Sessions retained per process | 32 |
-| Maximum size per session | 16 MB |
-| Aggregate session cache | 64 MB |
-| Session lifetime | 1 hour |
-| Upload requests per IP per minute | 10 by default |
-
-Analysis reports indicate when source or graph processing was truncated by a configured limit.
+| ZIP file | 50 MB |
+| Entries in a ZIP file | 50,000 |
+| Source files analyzed | 5,000 |
+| Size of one source file | 2 MB (larger files are skipped) |
+| Total source code analyzed | 50 MB |
+| GitHub download | 500 MB and 120 seconds |
+| Each graph | 5,000 dots and 10,000 lines |
+| Saved results | 32 at a time, for up to 1 hour |
 
 ## Security and privacy
 
-- ZIP paths are validated before extraction; traversal, duplicate paths, symlinks, encrypted entries, and special files are rejected.
-- Repository walking is iterative and never follows symlinks.
-- GitHub input accepts only public HTTPS GitHub repository URLs. Private repository credentials and authenticated cloning are intentionally unsupported.
-- Git prompts and inherited user/system Git configuration are disabled for automated clones.
-- Request bodies are bounded even when the client omits `Content-Length`.
-- Upload routes are rate-limited per client IP within each application process.
-- Parser, graph, response, and session-store sizes are bounded.
-- Session identifiers are UUIDs; sessions expire and are evicted under memory pressure.
-- Repository-controlled tooltip content is HTML-escaped before rendering.
-- DOM labels are rendered as text, not HTML.
-- API responses use defensive security headers and errors avoid exposing raw exception details.
-- CORS is restricted to explicit origins. Do not configure wildcard origins in production.
-- Temporary repositories are cleaned up only when a CodeAtlas ownership marker is present, preventing cleanup from deleting arbitrary paths.
-- Invalid ZIP archives are rejected with a client error; GitHub URL fields have a bounded input length.
+- Uploaded code is read as text and never run.
+- The uploaded files are deleted as soon as the analysis finishes. Only the results stay in memory, and they expire.
+- ZIP files with unsafe paths are rejected. Only source files are unpacked, and links are ignored.
+- GitHub links must be public `https://github.com/OWNER/REPOSITORY` addresses. CodeAtlas never uses your Git passwords or settings.
+- Names from the analyzed code are escaped, so they cannot inject anything into the page.
+- Error details stay in the backend log and are not shown to visitors.
 
-The in-memory session store and per-process rate limiter are intended for a single-instance deployment. Multi-worker or multi-instance deployments should use shared persistence and distributed rate limiting.
+CodeAtlas has no login. It is made to run on your own computer. If you put it on the internet, place it behind a reverse proxy with HTTPS and access control.
 
-## API
+Found a security problem? See [SECURITY.md](SECURITY.md).
 
-```text
-GET  /api/health
-POST /api/upload
-POST /api/upload/github
-GET  /api/analysis/{session_id}
-```
+## Good to know
 
-### ZIP upload
+- JavaScript and TypeScript are read with pattern matching, not a full parser, so unusual code may be missed.
+- Imports are followed when they are relative (`./file`) or start with `@/` or `~/`. Other custom path aliases are not recognized.
+- For Python, only imports at the top level of a file are counted.
+- A line between two functions is drawn only when the name clearly matches one place in the code.
+- Results are kept in memory, so restarting the backend clears them. Run a single backend process.
 
-```bash
-curl -X POST -F "file=@repository.zip" http://127.0.0.1:8000/api/upload
-```
+## Use the API directly
 
-### GitHub repository
+| Request | What it does |
+| --- | --- |
+| `GET /api/health` | Checks that the backend is running |
+| `POST /api/upload` | Analyzes a ZIP file |
+| `POST /api/upload/github` | Analyzes a public GitHub repository |
+| `GET /api/analysis/{session_id}` | Returns the results |
 
 ```bash
-curl -X POST \
-  -H "Content-Type: application/json" \
-  -d '{"github_url":"https://github.com/OWNER/REPOSITORY"}' \
+# Analyze a ZIP file
+curl -F "file=@repository.zip" http://127.0.0.1:8000/api/upload
+
+# Analyze a GitHub repository
+curl -H "Content-Type: application/json" \
+  -d '{"github_url":"https://github.com/krishnashahane/codeatlas"}' \
   http://127.0.0.1:8000/api/upload/github
-```
 
-Both endpoints return a `session_id`:
-
-```bash
+# Get the results, using the session_id from either command above
 curl http://127.0.0.1:8000/api/analysis/SESSION_ID
 ```
 
-## Limitations
+While the backend is running, full API documentation is at `http://127.0.0.1:8000/docs`.
 
-- JavaScript/TypeScript parsing is heuristic and regex-based; it is not a full ECMAScript or TypeScript AST parser.
-- Import resolution is intentionally conservative.
-- Knowledge-graph call edges are only resolved when symbol names can be matched.
-- The session store and upload rate limiter are process-local. Horizontal scaling requires shared state and distributed limits.
-- Only public GitHub repositories are supported.
+## Work on the code
+
+```text
+app/      Backend (FastAPI): uploads, code parsing, graph building
+src/      Frontend (React and D3): upload form and graph views
+public/   Static files
+tests/    Backend and frontend tests
+```
+
+Run these before you send a change:
+
+```bash
+pip install -r requirements-dev.txt
+pytest -q
+ruff check app tests
+npm test
+npm run build
+```
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+[MIT](LICENSE)

@@ -1,9 +1,16 @@
-const BASE_URL = import.meta.env.VITE_API_URL || "";
+const BASE_URL = import.meta.env?.VITE_API_URL || "";
 const DEFAULT_TIMEOUT_MS = 150_000;
+
+export function errorMessage(detail) {
+  // FastAPI sends a string for its own errors and a list for validation errors.
+  if (typeof detail === "string" && detail) return detail;
+  if (Array.isArray(detail) && typeof detail[0]?.msg === "string") return detail[0].msg;
+  return "Request failed. Make sure the CodeAtlas backend is running.";
+}
 
 async function request(path, options = {}, timeoutMs = DEFAULT_TIMEOUT_MS) {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const res = await fetch(`${BASE_URL}${path}`, {
@@ -12,18 +19,21 @@ async function request(path, options = {}, timeoutMs = DEFAULT_TIMEOUT_MS) {
     });
 
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: "Request failed" }));
-      throw new Error(err.detail || "Request failed");
+      const body = await res.json().catch(() => null);
+      throw new Error(errorMessage(body?.detail));
     }
 
-    return res.json();
+    return await res.json();
   } catch (error) {
     if (error?.name === "AbortError") {
       throw new Error("The analysis request timed out. Try a smaller repository.");
     }
+    if (error instanceof TypeError) {
+      throw new Error("Could not reach the CodeAtlas backend. Make sure it is running.");
+    }
     throw error;
   } finally {
-    window.clearTimeout(timer);
+    clearTimeout(timer);
   }
 }
 

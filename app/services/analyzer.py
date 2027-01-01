@@ -13,7 +13,8 @@ SKIP_DIRS = {
     ".idea", ".vscode", "coverage", ".nyc_output",
 }
 PYTHON_EXTS = {".py"}
-JS_EXTS = {".js", ".jsx", ".ts", ".tsx", ".mjs"}
+JS_EXTS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"}
+SOURCE_EXTS = PYTHON_EXTS | JS_EXTS
 
 MAX_FILES = 5000
 MAX_SOURCE_FILE_BYTES = 2 * 1024 * 1024
@@ -25,6 +26,9 @@ MAX_WALK_ENTRIES = 25_000
 
 def analyze(repo_path: Path) -> AnalysisResult:
     """Analyze a repository with explicit file, byte, and graph limits."""
+    # Temporary directories are symlinks on some systems (macOS: /var -> /private/var).
+    # Resolve once so the walked paths stay relative to the same root.
+    repo_path = repo_path.resolve()
     file_infos = []
     file_count = 0
     source_bytes = 0
@@ -36,6 +40,9 @@ def analyze(repo_path: Path) -> AnalysisResult:
         if filepath is None:
             walk_limited = True
             break
+        extension = filepath.suffix.lower()
+        if extension not in SOURCE_EXTS:
+            continue
         if file_count >= MAX_FILES:
             truncated = True
             break
@@ -56,16 +63,13 @@ def analyze(repo_path: Path) -> AnalysisResult:
             truncated = True
             break
 
-        extension = filepath.suffix.lower()
         try:
             if extension in PYTHON_EXTS:
                 info = python_parser.parse_file(filepath, repo_path)
                 languages.add("Python")
-            elif extension in JS_EXTS:
+            else:
                 info = js_parser.parse_file(filepath, repo_path)
                 languages.add("JavaScript/TypeScript")
-            else:
-                continue
         except (OSError, ValueError, RecursionError, UnicodeError):
             truncated = True
             continue
@@ -114,8 +118,7 @@ def analyze(repo_path: Path) -> AnalysisResult:
 def _walk_files(root: Path):
     """Iteratively walk regular files without following symlinks."""
     try:
-        root_resolved = root.resolve(strict=True)
-        pending = [(root_resolved, 0)]
+        pending = [(root.resolve(strict=True), 0)]
     except OSError:
         return
 

@@ -1,6 +1,8 @@
 import ast
 from pathlib import Path
 
+from app.services.paths import repo_relative_path
+
 
 MAX_AST_NODES = 100_000
 MAX_SYMBOL_REFERENCES = 500
@@ -37,15 +39,15 @@ def _ast_within_limit(root: ast.AST) -> bool:
 
 def parse_file(filepath: Path, repo_root: Path) -> dict:
     """Parse Python syntax with bounds on AST traversal and extracted references."""
-    rel_path = str(filepath.relative_to(repo_root))
+    rel_path = repo_relative_path(filepath, repo_root)
     module_path = rel_path.replace("/", ".").removesuffix(".py")
 
     try:
-        source = filepath.read_text(encoding="utf-8", errors="ignore")
+        source = filepath.read_text(encoding="utf-8-sig", errors="ignore")
         tree = ast.parse(source, filename=str(filepath))
         if not _ast_within_limit(tree):
             return _empty_result(rel_path, module_path)
-    except (OSError, SyntaxError, ValueError, RecursionError):
+    except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):
         return _empty_result(rel_path, module_path)
 
     imports = []
@@ -66,17 +68,16 @@ def parse_file(filepath: Path, repo_root: Path) -> dict:
             module = node.module or ""
             if node.level > 0:
                 parts = module_path.split(".")
-                if len(parts) > node.level:
-                    base = ".".join(parts[:-node.level])
-                    module = f"{base}.{module}" if module else base
-                else:
-                    module = module or module_path
+                if node.level > len(parts):
+                    continue
+                module = ".".join([*parts[:-node.level], *filter(None, [module])])
 
             for alias in (node.names or [])[:MAX_SYMBOL_REFERENCES]:
                 imports.append({
-                    "module": _safe_name(module),
+                    "module": module[:1024],
                     "name": _safe_name(alias.name),
                     "type": "from_import",
+                    "relative": node.level > 0,
                 })
 
         elif isinstance(node, ast.ClassDef):
@@ -129,8 +130,9 @@ def parse_file(filepath: Path, repo_root: Path) -> dict:
                 "is_async": isinstance(node, ast.AsyncFunctionDef),
             })
 
-        elif isinstance(node, ast.Assign):
-            for target in node.targets[:MAX_SYMBOL_REFERENCES]:
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets[:MAX_SYMBOL_REFERENCES]:
                 if isinstance(target, ast.Name):
                     name = _safe_name(target.id)
                     variables.append({
