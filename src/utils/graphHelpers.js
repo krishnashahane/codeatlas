@@ -38,26 +38,46 @@ export function createForceSimulation(nodes, edges, { width, height }) {
         .distance(80)
     )
     .force("charge", d3.forceManyBody().strength(-200))
-    .force("center", d3.forceCenter(width / 2, height / 2))
+    // A gentle pull keeps unconnected groups from drifting far apart.
+    .force("x", d3.forceX(width / 2).strength(0.08))
+    .force("y", d3.forceY(height / 2).strength(0.12))
     .force("collision", d3.forceCollide().radius(30));
 }
 
 export function addZoom(svg, g) {
   const zoom = d3
     .zoom()
-    .scaleExtent([0.1, 8])
+    .scaleExtent([0.02, 8])
     .on("zoom", (event) => {
       g.attr("transform", event.transform);
     });
 
   svg.call(zoom);
-
-  // Fit to content after a delay
-  setTimeout(() => {
-    svg.call(zoom.transform, d3.zoomIdentity);
-  }, 100);
-
   return zoom;
+}
+
+export function fitTransform(nodes, { width, height }, padding = 60) {
+  const [minX, maxX] = d3.extent(nodes, (d) => d.x);
+  const [minY, maxY] = d3.extent(nodes, (d) => d.y);
+  const scale = Math.min(
+    1,
+    Math.max(1, width - 2 * padding) / Math.max(1, maxX - minX),
+    Math.max(1, height - 2 * padding) / Math.max(1, maxY - minY)
+  );
+  return d3.zoomIdentity
+    .translate(width / 2, height / 2)
+    .scale(Math.max(0.02, scale))
+    .translate(-(minX + maxX) / 2, -(minY + maxY) / 2);
+}
+
+// Keep the whole graph in view while it settles, until the user takes over.
+export function autoFit(simulation, svg, zoom, size) {
+  const stop = () => simulation.on("tick.fit", null);
+  simulation.on("tick.fit", () => {
+    svg.call(zoom.transform, fitTransform(simulation.nodes(), size));
+  });
+  simulation.on("end.fit", stop);
+  svg.on("pointerdown.fit", stop).on("wheel.fit", stop);
 }
 
 export function createTooltip() {

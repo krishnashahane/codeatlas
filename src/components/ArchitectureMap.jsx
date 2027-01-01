@@ -4,6 +4,7 @@ import {
   COLORS,
   createForceSimulation,
   addZoom,
+  autoFit,
   createTooltip,
   showTooltip,
   hideTooltip,
@@ -34,7 +35,7 @@ export default function ArchitectureMap({ graph }) {
       .style("background", "#0a0e17");
 
     const g = svg.append("g");
-    addZoom(svg, g);
+    const zoom = addZoom(svg, g);
 
     const tooltip = createTooltip();
 
@@ -142,6 +143,8 @@ export default function ArchitectureMap({ graph }) {
 
       node.attr("transform", (d) => `translate(${d.x},${d.y})`);
     });
+
+    autoFit(simulation, svg, zoom, { width, height });
 
     // Legend
     const layers = [...new Set(nodes.map((n) => n.metadata?.layer).filter(Boolean))];

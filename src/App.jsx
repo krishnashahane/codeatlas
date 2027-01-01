@@ -51,25 +51,13 @@ const styles = {
 
 export default function App() {
   const [analysisData, setAnalysisData] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
 
   const handleUploadComplete = async (sessionId) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await getAnalysis(sessionId);
-      setAnalysisData(data);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
+    setAnalysisData(await getAnalysis(sessionId));
   };
 
   const handleReset = () => {
     setAnalysisData(null);
-    setError(null);
   };
 
   return (
@@ -93,7 +81,7 @@ export default function App() {
           </svg>
           <div>
             <div style={styles.title}>CodeAtlas</div>
-            <div style={styles.subtitle}>AI Codebase Brain</div>
+            <div style={styles.subtitle}>See how your code fits together</div>
           </div>
         </div>
         {analysisData && (
@@ -105,11 +93,7 @@ export default function App() {
 
       <main style={styles.main}>
         {!analysisData ? (
-          <UploadForm
-            onUploadComplete={handleUploadComplete}
-            loading={loading}
-            error={error}
-          />
+          <UploadForm onUploadComplete={handleUploadComplete} />
         ) : (
           <Dashboard data={analysisData} />
         )}

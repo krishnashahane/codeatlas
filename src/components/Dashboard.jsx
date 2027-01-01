@@ -60,6 +60,18 @@ const styles = {
     flex: 1,
     position: "relative",
     overflow: "hidden",
+    minHeight: "600px",
+  },
+  graph: {
+    position: "absolute",
+    inset: 0,
+  },
+  notice: {
+    padding: "10px 32px",
+    background: "rgba(251, 191, 36, 0.1)",
+    borderBottom: "1px solid rgba(251, 191, 36, 0.3)",
+    color: "#fbbf24",
+    fontSize: "13px",
   },
   languages: {
     display: "flex",
@@ -117,6 +129,13 @@ export default function Dashboard({ data }) {
         </div>
       </div>
 
+      {summary.truncated && (
+        <div role="status" style={styles.notice}>
+          This repository reached an analysis limit, so some files or connections
+          are not shown.
+        </div>
+      )}
+
       <div style={styles.tabs}>
         {TABS.map((tab) => (
           <button
@@ -130,15 +149,17 @@ export default function Dashboard({ data }) {
       </div>
 
       <div style={styles.graphContainer}>
-        {activeTab === "architecture" && (
-          <ArchitectureMap graph={data.architecture_map} />
-        )}
-        {activeTab === "dependencies" && (
-          <DependencyGraph graph={data.dependency_graph} />
-        )}
-        {activeTab === "knowledge" && (
-          <KnowledgeGraph graph={data.knowledge_graph} />
-        )}
+        <div style={styles.graph}>
+          {activeTab === "architecture" && (
+            <ArchitectureMap graph={data.architecture_map} />
+          )}
+          {activeTab === "dependencies" && (
+            <DependencyGraph graph={data.dependency_graph} />
+          )}
+          {activeTab === "knowledge" && (
+            <KnowledgeGraph graph={data.knowledge_graph} />
+          )}
+        </div>
       </div>
     </div>
   );

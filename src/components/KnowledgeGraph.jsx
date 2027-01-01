@@ -3,6 +3,7 @@ import * as d3 from "d3";
 import {
   COLORS,
   addZoom,
+  autoFit,
   createTooltip,
   showTooltip,
   hideTooltip,
@@ -53,7 +54,7 @@ export default function KnowledgeGraph({ graph }) {
       .style("background", "#0a0e17");
 
     const g = svg.append("g");
-    addZoom(svg, g);
+    const zoom = addZoom(svg, g);
 
     const tooltip = createTooltip();
 
@@ -73,22 +74,18 @@ export default function KnowledgeGraph({ graph }) {
           .map((n) => n.id)
       );
 
-      // Include connected nodes
+      // Include direct neighbours only. A separate set keeps each added
+      // neighbour from pulling in its own neighbours as well.
+      const visibleIds = new Set(matchIds);
       graph.edges.forEach((e) => {
-        if (matchIds.has(e.source) || matchIds.has(e.source?.id)) {
-          matchIds.add(typeof e.target === "string" ? e.target : e.target.id);
-        }
-        if (matchIds.has(e.target) || matchIds.has(e.target?.id)) {
-          matchIds.add(typeof e.source === "string" ? e.source : e.source.id);
-        }
+        if (matchIds.has(e.source)) visibleIds.add(e.target);
+        if (matchIds.has(e.target)) visibleIds.add(e.source);
       });
 
-      filteredNodes = graph.nodes.filter((n) => matchIds.has(n.id));
-      filteredEdges = graph.edges.filter((e) => {
-        const src = typeof e.source === "string" ? e.source : e.source.id;
-        const tgt = typeof e.target === "string" ? e.target : e.target.id;
-        return matchIds.has(src) && matchIds.has(tgt);
-      });
+      filteredNodes = graph.nodes.filter((n) => visibleIds.has(n.id));
+      filteredEdges = graph.edges.filter(
+        (e) => visibleIds.has(e.source) && visibleIds.has(e.target)
+      );
     }
 
     const nodes = filteredNodes.map((n) => ({ ...n, metadata: { ...n.metadata } }));
@@ -104,7 +101,9 @@ export default function KnowledgeGraph({ graph }) {
           .distance(60)
       )
       .force("charge", d3.forceManyBody().strength(-120))
-      .force("center", d3.forceCenter(width / 2, height / 2))
+      // A gentle pull keeps unconnected groups from drifting far apart.
+      .force("x", d3.forceX(width / 2).strength(0.08))
+      .force("y", d3.forceY(height / 2).strength(0.12))
       .force("collision", d3.forceCollide().radius(20));
 
     // Edge styles by type
@@ -205,6 +204,8 @@ export default function KnowledgeGraph({ graph }) {
       node.attr("transform", (d) => `translate(${d.x},${d.y})`);
     });
 
+    autoFit(simulation, svg, zoom, { width, height });
+
     // Legend
     createLegend(
       svg,
@@ -246,6 +247,7 @@ export default function KnowledgeGraph({ graph }) {
           style={styles.searchInput}
           type="text"
           placeholder="Search symbols..."
+          aria-label="Search symbols"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />

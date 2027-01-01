@@ -118,34 +118,33 @@ const styles = {
   },
 };
 
-export default function UploadForm({ onUploadComplete, loading, error }) {
+export default function UploadForm({ onUploadComplete }) {
   const [mode, setMode] = useState("file");
   const [file, setFile] = useState(null);
   const [githubUrl, setGithubUrl] = useState("");
   const [isDragging, setIsDragging] = useState(false);
-  const [localLoading, setLocalLoading] = useState(false);
-  const [localError, setLocalError] = useState(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState(null);
   const fileInputRef = useRef(null);
-
-  const isLoading = loading || localLoading;
-  const displayError = error || localError;
 
   const validateFile = (candidate) => {
     if (!candidate.name.toLowerCase().endsWith(".zip")) {
-      setLocalError("Only .zip repository archives are supported.");
+      setError("Only .zip repository archives are supported.");
       return false;
     }
     if (candidate.size > 50 * 1024 * 1024) {
-      setLocalError("ZIP files must be 50 MB or smaller.");
+      setError("ZIP files must be 50 MB or smaller.");
       return false;
     }
-    setLocalError(null);
+    setError(null);
     return true;
   };
 
   const handleFileSelect = (e) => {
     const selected = e.target.files?.[0];
     if (selected && validateFile(selected)) setFile(selected);
+    // Clear the input so choosing the same file again still triggers a change.
+    e.target.value = "";
   };
 
   const handleDrop = (e) => {
@@ -156,8 +155,8 @@ export default function UploadForm({ onUploadComplete, loading, error }) {
   };
 
   const handleSubmit = async () => {
-    setLocalError(null);
-    setLocalLoading(true);
+    setError(null);
+    setIsLoading(true);
 
     try {
       let result;
@@ -166,15 +165,15 @@ export default function UploadForm({ onUploadComplete, loading, error }) {
       } else if (mode === "github" && githubUrl.trim()) {
         result = await uploadGithubUrl(githubUrl.trim());
       } else {
-        setLocalError("Please provide a file or GitHub URL");
-        setLocalLoading(false);
+        setError("Please provide a file or GitHub URL");
+        setIsLoading(false);
         return;
       }
       await onUploadComplete(result.session_id);
     } catch (err) {
-      setLocalError(err.message);
+      setError(err.message);
     } finally {
-      setLocalLoading(false);
+      setIsLoading(false);
     }
   };
 
@@ -210,7 +209,15 @@ export default function UploadForm({ onUploadComplete, loading, error }) {
               }}
               onDragLeave={() => setIsDragging(false)}
               onDrop={handleDrop}
+              role="button"
+              tabIndex={0}
               onClick={() => fileInputRef.current?.click()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  fileInputRef.current?.click();
+                }
+              }}
             >
               <svg
                 width="48"
@@ -242,7 +249,8 @@ export default function UploadForm({ onUploadComplete, loading, error }) {
         ) : (
           <input
             style={styles.input}
-            type="text"
+            type="url"
+            aria-label="GitHub repository URL"
             placeholder="https://github.com/user/repo"
             value={githubUrl}
             onChange={(e) => setGithubUrl(e.target.value)}
@@ -254,7 +262,7 @@ export default function UploadForm({ onUploadComplete, loading, error }) {
           {isLoading ? <div style={styles.spinner} /> : "Analyze Repository"}
         </button>
 
-        {displayError && <div style={styles.error}>{displayError}</div>}
+        {error && <div role="alert" style={styles.error}>{error}</div>}
       </div>
     </div>
   );
